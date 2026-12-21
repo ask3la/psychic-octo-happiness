@@ -12,6 +12,7 @@ RUN chown -R labs:labs /opt/costor
 COPY app ./app
 COPY frontend ./frontend
 COPY agent ./agent
+COPY database ./database
 USER labs
 EXPOSE 8000 5000
 CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000"]

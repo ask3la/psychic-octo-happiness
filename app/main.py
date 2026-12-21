@@ -4,21 +4,23 @@ import time
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from .config import FILES_DIR, TEMP_DIR
+from .config import DB_PATH, FILES_DIR, TEMP_DIR
 from .routers.admin import router as admin_router
 from .routers.agent_control import router as agent_control_router
 from .routers.audit import router as audit_router
-from .db import init_db
 from .openpgp_utils import ensure_server_keypair
 from .routers.acl import router as acl_router
 from .routers.auth import router as auth_router
 from .routers.files import public_router as files_public_router, router as files_router
 from .routers.nodes import router as nodes_router
 from .routers.volumes import router as volumes_router
+from .routers.resource_notes import router as resource_notes_router
 from .request_meta import client_ip, client_user_agent
 from .repositories import AuditLogRepository, NodeRepository, UserRepository
 from .security import decode_access_token
 from .seed import seed_if_empty
+
+from database.migrate import migrate
 
 app = FastAPI(
     title="CoStor - Corporate Cloud Storage Control API",
@@ -97,7 +99,7 @@ def on_startup() -> None:
     Path(FILES_DIR).mkdir(parents=True, exist_ok=True)
     Path(TEMP_DIR).mkdir(parents=True, exist_ok=True)
     ensure_server_keypair()
-    init_db()
+    migrate(DB_PATH)
     seed_if_empty()
 
 
@@ -108,6 +110,7 @@ def health() -> dict:
 
 app.include_router(auth_router)
 app.include_router(acl_router)
+app.include_router(resource_notes_router)
 app.include_router(agent_control_router)
 app.include_router(audit_router)
 app.include_router(admin_router)
