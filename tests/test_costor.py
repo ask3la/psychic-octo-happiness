@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
@@ -18,16 +17,40 @@ class CoStorTest(unittest.TestCase):
             name: secrets.token_urlsafe(24)
             for name in ("ADMIN", "ORGADMIN", "EMPLOYEE", "CLIENT")
         }
-        env = patch.dict(os.environ, {
-            "COSTOR_DATA_DIR": str(cls.root),
-            "COSTOR_JWT_SECRET": secrets.token_hex(32),
-            "AGENT_REGISTER_TOKEN": secrets.token_hex(32),
-            **{f"COSTOR_{role}_PASSWORD": value for role, value in cls.credentials.items()},
-        })
-        env.start()
-        cls.addClassCleanup(env.stop)
-        from app.main import app
-        cls.http = cls.enterClassContext(TestClient(app))
+        # Configure the actual application constants before startup.
+        from app import config, db, security
+        settings = {
+            "DB_PATH": cls.root / "app.db",
+            "FILES_DIR": cls.root / "stored_files",
+            "TEMP_DIR": cls.root / "tmp_transfers",
+            "KEYS_DIR": cls.root / "keys",
+            "SERVER_PRIVATE_KEY_PATH": cls.root / "keys" / "server_private.asc",
+            "SERVER_PUBLIC_KEY_PATH": cls.root / "keys" / "server_public.asc",
+            "JWT_SECRET": secrets.token_hex(32),
+            "AGENT_REGISTRATION_TOKEN": secrets.token_hex(32),
+        }
+        cls.registration_token = settings["AGENT_REGISTRATION_TOKEN"]
+        for name, value in settings.items():
+            cls.enterClassContext(patch.object(config, name, value))
+        cls.enterClassContext(patch.object(db, "DB_PATH", settings["DB_PATH"]))
+        cls.enterClassContext(patch.object(security, "JWT_SECRET", settings["JWT_SECRET"]))
+
+        from app import main, openpgp_utils, services
+        from app.routers import agent_control, files, nodes
+        for module in (main, openpgp_utils, services, agent_control, files, nodes):
+            for name, value in settings.items():
+                if hasattr(module, name):
+                    cls.enterClassContext(patch.object(module, name, value))
+        cls.http = cls.enterClassContext(TestClient(main.app))
+
+        # Replace seeded passwords in the isolated database only.
+        from app.repositories import UserRepository
+        from app.security import hash_password
+        users = UserRepository()
+        for role, username in (("ADMIN", "admin"), ("ORGADMIN", "orgadmin"),
+                               ("EMPLOYEE", "employee1"), ("CLIENT", "client1")):
+            user = users.get_by_username(username)
+            users.set_password_hash(user["id"], hash_password(cls.credentials[role]))
 
     def login(self, username="admin", role="ADMIN"):
         response = self.http.post("/auth/login", json={
@@ -112,7 +135,7 @@ class CoStorTest(unittest.TestCase):
     def test_agent_registration_and_heartbeat(self):
         payload = {"name": "lr7-node", "host": "127.0.0.1", "port": 9000, "agent_public_key": "test placeholder"}
         reply = self.send("POST", "/agent/control/register", {
-            "X-Agent-Registration-Token": os.environ["AGENT_REGISTER_TOKEN"],
+            "X-Agent-Registration-Token": self.registration_token,
         }, payload)
         self.assertTrue(self.send(
             "POST", "/agent/control/heartbeat", {"X-Agent-Token": reply["agent_token"]},
